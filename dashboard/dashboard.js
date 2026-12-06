@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id);
 const host = window.eagle;
 const inline = host?.falcon?.inline === true;
+const middleEvent = "onauxclick" in window ? "auxclick" : "mouseup";
 const number = new Intl.NumberFormat();
 const pageSize = 60;
 const metadataFields = ["id", "name", "ext", "folders", "tags", "importedAt", "isDeleted", "noPreview"];
@@ -303,7 +304,7 @@ function assetCard(item, items, selected) {
   card.addEventListener("dblclick", event => {
     if (!nativeItemAction("activateItem", item.id, event)) void openTarget("item", item.id);
   });
-  card.addEventListener("auxclick", event => {
+  card.addEventListener(middleEvent, event => {
     if (event.button === 1) {
       event.preventDefault();
       if (!nativeItemAction("activateItem", item.id, event)) void openTarget("item", item.id, true);

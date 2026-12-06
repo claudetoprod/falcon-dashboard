@@ -27,6 +27,7 @@ const instance = {
 let refreshTimer;
 let activeImages = 0;
 let menuTarget;
+let cancelAssetDrag;
 let width = 0;
 
 function node(tag, className, text) {
@@ -186,10 +187,14 @@ function updateSelection(item, event, items) {
     items.map(asset => asset.id), instance.selected, instance.anchor, item.id,
     event.shiftKey, event.metaKey || event.ctrlKey
   );
+  setSelection(ids, anchor);
+}
+
+function setSelection(ids, anchor, syncHost = true) {
   instance.selected = ids;
   instance.anchor = anchor;
   paintSelection();
-  if (typeof host.item.select === "function" && (inline || !host.item.getThumbnail)) {
+  if (syncHost && typeof host.item.select === "function" && (inline || !host.item.getThumbnail)) {
     instance.selectionRequest = Promise.resolve(host.item.select(ids)).catch(() => false);
   }
 }
@@ -198,6 +203,90 @@ function caption(item) {
   const name = item.name || "Untitled Item";
   if (!item.ext || name.toLowerCase().endsWith(`.${item.ext.toLowerCase()}`)) return name;
   return `${name}.${item.ext}`;
+}
+
+function nativeItemAction(method, id, event) {
+  if (!inline || !event.isTrusted || typeof host.falcon[method] !== "function") return false;
+  const revision = instance.revision;
+  function reportUnavailable() {
+    if (revision === instance.revision) notice("This item is unavailable.");
+  }
+  notice();
+  try {
+    Promise.resolve(host.falcon[method](id, event)).catch(reportUnavailable);
+  } catch {
+    reportUnavailable();
+  }
+  return true;
+}
+
+function wireAssetDrag(card, id) {
+  if (!inline || !["dragStart", "dragMove", "dragEnd", "dragCancel"]
+    .every(method => typeof host.falcon[method] === "function")) return;
+  const drag = host.falcon;
+  let pointer;
+  let suppressClick = false;
+  card.querySelector("img").draggable = false;
+
+  function send(method, ...args) {
+    try {
+      Promise.resolve(drag[method](...args)).catch(() => {});
+    } catch {
+      // The host may close Home during a gesture.
+    }
+  }
+
+  function finish(event) {
+    if (!pointer) return;
+    const { pointerId, started } = pointer;
+    pointer = null;
+    cancelAssetDrag = undefined;
+    if (started) {
+      if (event?.type === "pointerup") send("dragEnd", event);
+      else send("dragCancel");
+    }
+    if (card.hasPointerCapture(pointerId)) card.releasePointerCapture(pointerId);
+  }
+
+  card.addEventListener("pointerdown", event => {
+    if (!event.isTrusted || !event.isPrimary || event.button !== 0) return;
+    cancelAssetDrag?.();
+    pointer = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, started: false };
+    cancelAssetDrag = finish;
+    suppressClick = false;
+    card.setPointerCapture(event.pointerId);
+  });
+  card.addEventListener("pointermove", event => {
+    if (!event.isTrusted || event.pointerId !== pointer?.pointerId) return;
+    if (!(event.buttons & 1)) {
+      finish();
+      return;
+    }
+    if (!pointer.started) {
+      if (Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) <= 6) return;
+      pointer.started = true;
+      pointer.lastMove = event.timeStamp;
+      suppressClick = true;
+      closeMenu();
+      send("dragStart", instance.selected.includes(id) ? instance.selected : [id], event);
+    } else if (event.timeStamp - pointer.lastMove >= 16) {
+      pointer.lastMove = event.timeStamp;
+      send("dragMove", event);
+    }
+  });
+  for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    card.addEventListener(name, event => {
+      if (event.isTrusted && event.pointerId === pointer?.pointerId) finish(event);
+    });
+  }
+  function cancelClick(event) {
+    if (suppressClick && event.detail > 0) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }
+  card.addEventListener("click", cancelClick, { capture: true });
+  card.addEventListener("dblclick", cancelClick, { capture: true });
 }
 
 function assetCard(item, items, selected) {
@@ -211,20 +300,29 @@ function assetCard(item, items, selected) {
   card.setAttribute("aria-pressed", String(selected.has(item.id)));
   card.append(thumbnail(item, "asset-image"));
   if (instance.prefs.showFilenames) card.append(node("span", "file-name", card.title));
-  card.addEventListener("dblclick", () => void openTarget("item", item.id));
+  card.addEventListener("dblclick", event => {
+    if (!nativeItemAction("activateItem", item.id, event)) void openTarget("item", item.id);
+  });
   card.addEventListener("auxclick", event => {
     if (event.button === 1) {
       event.preventDefault();
-      void openTarget("item", item.id, true);
+      if (!nativeItemAction("activateItem", item.id, event)) void openTarget("item", item.id, true);
     }
   });
   card.addEventListener("contextmenu", event => {
-    if (!itemSelection().has(item.id)) updateSelection(item, event, items);
+    event.preventDefault();
+    const native = nativeItemAction("openItemMenu", item.id, event);
+    if (!instance.selected.includes(item.id)) setSelection([item.id], item.id, !native);
+    if (native) {
+      closeMenu();
+      return;
+    }
     openMenu(event, card, [
       { label: "Open", run: () => openTarget("item", item.id) },
       { label: "Open in New Window", run: () => openTarget("item", item.id, true) }
     ]);
   });
+  wireAssetDrag(card, item.id);
   return card;
 }
 
@@ -350,6 +448,7 @@ function renderOverview() {
 }
 
 function renderDashboard() {
+  cancelAssetDrag?.();
   closeMenu();
   const { data, prefs } = instance;
   document.documentElement.dataset.recentSize = prefs.recentSize;
@@ -679,7 +778,10 @@ document.addEventListener("pointerdown", event => {
   if (!menu.contains(event.target)) closeMenu();
 });
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && menuTarget) closeMenu(true);
+  if (event.key === "Escape") {
+    cancelAssetDrag?.();
+    if (menuTarget) closeMenu(true);
+  }
   if ((event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))
     && event.target.matches?.(".collection, .asset")) {
     event.preventDefault();

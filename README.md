@@ -4,9 +4,9 @@ Dashboard is an optional plugin that adds Home to Falcon. Home shows recent impo
 
 ## Home Dashboard Comparison
 
-The left image shows the original [PR 24](https://github.com/Eyestetix/falcon/tree/8635af301bbe64cc469bbef076a44b986224c1ef) build by Eyestetix. The right image shows the plugin in a WebKit test with the same recent items. Compare the item order, thumbnail crops, and file names in the first two rows.
+The left image shows Eyestetix's original Falcon build from PR 24. The right image shows the plugin inside Falcon on Ubuntu X11. Both captures use a 1600 × 1027 window and a copy of the same 47-item library. The original shows six thumbnails per row, and the plugin shows eight. Both start with the same artwork in the same order. The plugin screenshot also shows the selected item in the inspector. [Original proposal](https://github.com/Eyestetix/falcon/tree/8635af301bbe64cc469bbef076a44b986224c1ef) · [Recent items at a comparable size in WebKit](docs/screenshots/pr24-home-comparison.png)
 
-![Two rows of recent items in the original Falcon build, left, and the Dashboard plugin in WebKit, right.](docs/screenshots/pr24-home-comparison.png)
+![Two native Falcon windows. The original Home has six recent items per row. The optional Home plugin has eight and shows Quick Access below.](docs/screenshots/pr24-native-home.webp)
 
 The next image shows the plugin inside Falcon on macOS. The Preview library contains 47 items and four Quick Access folders. The wider window fits more thumbnails per row. The sidebar and inspector belong to Falcon.
 

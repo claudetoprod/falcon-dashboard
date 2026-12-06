@@ -135,6 +135,40 @@ const DashboardModel = (() => {
     return { first, rest: pins.filter(folder => folder !== first) };
   }
 
+  function quickLayout(width, secondary) {
+    if (!secondary) return { width, heroHeight: 150, pinHeight: 68, columns: 1, visible: 0, overflow: 1 };
+    if (width < 720) {
+      return { width, heroHeight: 140, pinHeight: 68, columns: width > 460 ? 2 : 1, visible: secondary, overflow: 1 };
+    }
+    const heroWidth = Math.min(480, Math.max(320, (width - 16) / 2));
+    const columnsFit = Math.max(1, Math.floor((width - heroWidth - 16 + 10) / 250));
+    const visible = Math.min(secondary, columnsFit * 2);
+    return {
+      width: heroWidth,
+      heroHeight: 150,
+      pinHeight: secondary === 1 ? 150 : 70,
+      columns: secondary <= 2 ? 1 : Math.min(columnsFit, Math.ceil(visible / 2)),
+      visible,
+      overflow: Math.max(1, Math.floor((width + 10) / 250)),
+      wide: true
+    };
+  }
+
+  function selectItem(order, selected, anchor, id, extend, toggle) {
+    if (extend) {
+      const start = order.indexOf(anchor);
+      if (start !== -1) {
+        const end = order.indexOf(id);
+        const range = order.slice(Math.min(start, end), Math.max(start, end) + 1);
+        return { ids: toggle ? [...new Set([...selected, ...range])] : range, anchor };
+      }
+    }
+    const ids = toggle
+      ? selected.includes(id) ? selected.filter(item => item !== id) : [...selected, id]
+      : [id];
+    return { ids, anchor: id };
+  }
+
   function smartItems(matches, itemById) {
     return [...new Set(list(matches).map(match => itemById.get(match?.id)).filter(Boolean))].sort(byImport);
   }
@@ -167,5 +201,5 @@ const DashboardModel = (() => {
     return [...covers];
   }
 
-  return { preferences, snapshot, featuredPins, smartItems, canCover, coverItems };
+  return { preferences, snapshot, featuredPins, quickLayout, selectItem, smartItems, canCover, coverItems };
 })();

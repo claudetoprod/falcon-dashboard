@@ -13,9 +13,10 @@
     "height": 850,
     "minWidth": 480,
     "minHeight": 440,
-    "backgroundColor": "#181a1e",
+    "backgroundColor": "#17191d",
     "resizable": true,
     "multiple": false,
     "runAfterInstall": false
-  }
+  },
+  "falcon": { "placement": "home" }
 }

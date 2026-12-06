@@ -2,12 +2,12 @@
 
 const $ = id => document.getElementById(id);
 const host = window.eagle;
+const inline = host?.falcon?.inline === true;
 const number = new Intl.NumberFormat();
 const pageSize = 60;
-const coverPageSize = 30;
 const metadataFields = ["id", "name", "ext", "folders", "tags", "importedAt", "isDeleted", "noPreview"];
 const settings = $("settings");
-const coverPicker = $("cover-picker");
+const menu = $("card-menu");
 const viewAll = $("recent-view-all");
 const togglePins = $("quick-toggle");
 const sessionPreferences = new Map();
@@ -19,13 +19,15 @@ const instance = {
   revision: 0,
   prefs: DashboardModel.preferences(),
   data: null,
+  selected: [],
+  anchor: null,
   quickOpen: false,
-  pinCapacity: 2,
-  browser: null,
-  coverLimit: coverPageSize
+  browser: null
 };
 let refreshTimer;
 let activeImages = 0;
+let menuTarget;
+let width = 0;
 
 function node(tag, className, text) {
   const element = document.createElement(tag);
@@ -41,12 +43,22 @@ function button(className, label, callback) {
   return element;
 }
 
+function icon(name, className = "") {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  svg.setAttribute("class", `icon ${className}`);
+  svg.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", `#icon-${name}`);
+  svg.append(use);
+  return svg;
+}
+
 function countOf(count, unit = "item") {
   return `${number.format(count)} ${unit}${count === 1 ? "" : "s"}`;
 }
 
-function empty(message) {
-  return node("p", "empty", message);
+function headingCount(count) {
+  return `(${number.format(count)})`;
 }
 
 function notice(message = "") {
@@ -54,37 +66,41 @@ function notice(message = "") {
   $("notice").hidden = !message;
 }
 
-function preferenceKey(path) {
-  return `dashboard.preferences.v1:${path}`;
+function readSaved(key) {
+  if (sessionPreferences.has(key)) return sessionPreferences.get(key);
+  try {
+    return JSON.parse(window.localStorage.getItem(key));
+  } catch {
+    return null;
+  }
 }
 
 function readPreferences(path) {
-  if (sessionPreferences.has(path)) return sessionPreferences.get(path);
-  try {
-    return DashboardModel.preferences(JSON.parse(window.localStorage.getItem(preferenceKey(path))));
-  } catch {
-    return DashboardModel.preferences();
-  }
+  return DashboardModel.preferences({
+    ...readSaved(`dashboard.preferences.v1:${path}`),
+    ...readSaved("dashboard.display.v2"),
+    ...readSaved(`dashboard.library.v2:${path}`)
+  });
 }
 
-function savePreferences() {
+function savePreferences(scope) {
   if (!instance.path) return;
-  sessionPreferences.set(instance.path, instance.prefs);
+  const { featured, covers, ...display } = instance.prefs;
+  const [key, value] = scope === "display"
+    ? ["dashboard.display.v2", display]
+    : [`dashboard.library.v2:${instance.path}`, { featured, covers }];
+  sessionPreferences.set(key, value);
   try {
-    window.localStorage.setItem(preferenceKey(instance.path), JSON.stringify(instance.prefs));
+    window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    notice("Dashboard settings apply to this session.");
+    notice("Home settings apply to this session.");
   }
 }
 
-function resizeQuick() {
-  const width = $("pins").clientWidth;
-  if (!width) return;
-  const capacity = Math.max(1, Math.floor((width + 10) / 250)) * 2;
-  if (instance.pinCapacity !== capacity) {
-    instance.pinCapacity = capacity;
-    renderQuick();
-  }
+function changePreferences(scope) {
+  notice();
+  savePreferences(scope);
+  renderDashboard();
 }
 
 const imageObserver = new IntersectionObserver(entries => {
@@ -130,11 +146,9 @@ async function loadImage(image, item, revision) {
   if (/^(file:\/\/|data:image\/(png|jpeg|webp|gif);base64,)/i.test(url)) image.src = url;
 }
 
-function thumbnail(item, className, placeholder) {
+function thumbnail(item, className) {
   const frame = node("span", className);
-  frame.append(node("span", "placeholder", placeholder));
-  if (!item) return frame;
-
+  frame.append(node("span", "placeholder", item.ext?.toUpperCase() || "File"));
   const image = node("img");
   image.alt = "";
   image.decoding = "async";
@@ -145,57 +159,111 @@ function thumbnail(item, className, placeholder) {
   return frame;
 }
 
+function replaceCards(container, cards = []) {
+  for (const image of container.querySelectorAll("img")) imageObserver.unobserve(image);
+  container.replaceChildren(...cards);
+}
+
 function clearThumbnails() {
   imageObserver.disconnect();
   imageQueue.length = 0;
   thumbnailCache.clear();
 }
 
-function assetCard(item, onOpen = () => openTarget("item", item.id)) {
-  const card = button("asset", undefined, onOpen);
-  const ext = item.ext?.toUpperCase() || "FILE";
-  card.title = item.name || "Untitled Item";
-  card.setAttribute("aria-label", card.title);
-  const frame = thumbnail(item, "asset-image", ext);
-  if (item.ext) frame.append(node("span", "extension", ext));
-  card.append(frame);
-  if (instance.prefs.showFilenames || coverPicker.open) {
-    card.append(node("span", "file-name", card.title));
+function itemSelection() {
+  return new Set(instance.selected);
+}
+
+function paintSelection() {
+  const selected = itemSelection();
+  for (const card of document.querySelectorAll(".asset[data-id]")) {
+    card.setAttribute("aria-pressed", String(selected.has(card.dataset.id)));
   }
+}
+
+function updateSelection(item, event, items) {
+  const { ids, anchor } = DashboardModel.selectItem(
+    items.map(asset => asset.id), instance.selected, instance.anchor, item.id,
+    event.shiftKey, event.metaKey || event.ctrlKey
+  );
+  instance.selected = ids;
+  instance.anchor = anchor;
+  paintSelection();
+  if (typeof host.item.select === "function" && (inline || !host.item.getThumbnail)) {
+    instance.selectionRequest = Promise.resolve(host.item.select(ids)).catch(() => false);
+  }
+}
+
+function caption(item) {
+  const name = item.name || "Untitled Item";
+  if (!item.ext || name.toLowerCase().endsWith(`.${item.ext.toLowerCase()}`)) return name;
+  return `${name}.${item.ext}`;
+}
+
+function assetCard(item, items, selected) {
+  const card = button("asset", undefined, event => {
+    if (event.detail <= 1) updateSelection(item, event, items);
+    if (event.detail === 0) void openTarget("item", item.id);
+  });
+  card.dataset.id = item.id;
+  card.title = caption(item);
+  card.setAttribute("aria-label", card.title);
+  card.setAttribute("aria-pressed", String(selected.has(item.id)));
+  card.append(thumbnail(item, "asset-image"));
+  if (instance.prefs.showFilenames) card.append(node("span", "file-name", card.title));
+  card.addEventListener("dblclick", () => void openTarget("item", item.id));
+  card.addEventListener("auxclick", event => {
+    if (event.button === 1) {
+      event.preventDefault();
+      void openTarget("item", item.id, true);
+    }
+  });
+  card.addEventListener("contextmenu", event => {
+    if (!itemSelection().has(item.id)) updateSelection(item, event, items);
+    openMenu(event, card, [
+      { label: "Open", run: () => openTarget("item", item.id) },
+      { label: "Open in New Window", run: () => openTarget("item", item.id, true) }
+    ]);
+  });
   return card;
+}
+
+function addFolderColor(target, folder) {
+  if (folder.color) target.dataset.color = folder.color;
 }
 
 function folderArtwork(folder, style) {
   const items = DashboardModel.coverItems(folder, instance.data.itemById, style, instance.prefs.covers[folder.id]);
-
   const artwork = node("span", `artwork artwork-${items.length}`);
   artwork.setAttribute("aria-hidden", "true");
-  if (!items.length) {
-    const icon = node("span", folder.locked ? "lock-icon" : "folder-icon");
-    if (["red", "orange", "yellow", "green", "aqua", "blue", "purple", "pink"].includes(folder.color)) {
-      icon.dataset.color = folder.color;
-    }
-    artwork.append(icon);
-  }
-  for (const item of items) artwork.append(thumbnail(item, "artwork-cell", item.ext?.toUpperCase() || ""));
+  addFolderColor(artwork, folder);
+  if (!items.length) artwork.append(folder.locked ? icon("lock", "lock-icon") : icon("folder"));
+  for (const item of items) artwork.append(thumbnail(item, "artwork-cell"));
   return artwork;
 }
 
 function folderCard(folder, variant) {
   const card = button(`collection ${variant}`, undefined, () => {
-    if (folder.kind === "smartFolder") openSmartFolder(folder, card);
-    else openTarget("folder", folder.id);
+    if (folder.kind === "smartFolder") void openSmartFolder(folder, card);
+    else void openTarget("folder", folder.id);
   });
   card.title = folder.name;
   card.append(folderArtwork(folder, variant === "folder-card" ? instance.prefs.coverStyle : "single"));
+  card.addEventListener("contextmenu", event => void openFolderMenu(event, card, folder));
 
   const details = node("span", "card-details");
   if (variant === "featured-card") details.append(node("span", "featured-label", "Featured Collection"));
-  details.append(node("span", "collection-name", folder.name));
+  const name = node("span", "collection-name", folder.name);
+  if (variant === "folder-card") {
+    const nameLine = node("span", "folder-name-line");
+    addFolderColor(nameLine, folder);
+    nameLine.append(folder.locked ? icon("lock") : icon("folder"), name);
+    details.append(nameLine);
+  } else {
+    details.append(name);
+  }
 
-  if (folder.locked) {
-    details.append(node("span", "collection-meta", "Locked"));
-  } else if (instance.prefs.showCounts && !folder.matchesUnavailable) {
+  if (instance.prefs.showCounts && !folder.matchesUnavailable) {
     const count = countOf(folder.items.length);
     const subfolders = folder.children.filter(child => !child.locked).length;
     const label = variant === "folder-card" && subfolders ? `${count} · ${countOf(subfolders, "subfolder")}` : count;
@@ -215,118 +283,133 @@ function folderCard(folder, variant) {
 
 function renderRecent() {
   const items = instance.data.items.slice(0, instance.prefs.recentLimit);
-  $("recent").hidden = !instance.prefs.showRecent;
-  if (!instance.prefs.showRecent) {
-    $("recent-items").replaceChildren();
-    return;
-  }
-  $("recent-count").textContent = items.length ? number.format(items.length) : "";
-  viewAll.hidden = instance.data.items.length <= items.length;
-  $("recent-items").replaceChildren(...items.map(item => assetCard(item)));
-  if (!items.length) $("recent-items").append(empty("No recently imported items."));
+  const visible = instance.prefs.showRecent && items.length > 0;
+  $("recent").hidden = !visible;
+  $("recent-count").textContent = headingCount(items.length);
+  const selected = itemSelection();
+  replaceCards($("recent-items"), visible ? items.map(item => assetCard(item, items, selected)) : []);
 }
 
 function renderQuick() {
   if (!instance.data) return;
   const { first, rest } = DashboardModel.featuredPins(instance.data.pins, instance.prefs.featured);
-  $("quick").hidden = !instance.prefs.showQuick;
-  if (!instance.prefs.showQuick) {
-    $("featured").replaceChildren();
-    $("pins").replaceChildren();
+  const visible = instance.prefs.showQuick && first;
+  $("quick").hidden = !visible;
+  if (!visible) {
+    replaceCards($("featured"));
+    replaceCards($("pins"));
+    replaceCards($("overflow-pins"));
     return;
   }
-  $("quick-count").textContent = first ? number.format(rest.length + 1) : "";
-  if (!first) {
-    $("quick-cards").classList.add("quick-empty");
-    $("featured").replaceChildren(empty("Pin folders in the library to add them here."));
-    $("pins").replaceChildren();
-    togglePins.hidden = true;
-    return;
-  }
-  $("quick-cards").classList.remove("quick-empty");
-  $("quick-cards").classList.toggle("quick-single", !rest.length);
-  const overflow = rest.length > instance.pinCapacity;
-  const expanded = instance.quickOpen && overflow;
-  togglePins.hidden = !overflow;
-  togglePins.textContent = expanded ? "View Less" : "View All";
-  togglePins.setAttribute("aria-expanded", String(expanded));
-  $("featured").replaceChildren(folderCard(first, "featured-card"));
-  $("pins").replaceChildren(...(expanded ? rest : rest.slice(0, instance.pinCapacity))
-    .map(folder => folderCard(folder, "pin-card")));
+
+  const layout = DashboardModel.quickLayout(width || $("dashboard").clientWidth, rest.length);
+  const grid = $("quick-cards");
+  grid.dataset.wide = String(Boolean(layout.wide));
+  grid.dataset.single = String(rest.length === 0);
+  grid.style.setProperty("--hero-width", `${layout.width}px`);
+  grid.style.setProperty("--hero-height", `${layout.heroHeight}px`);
+  const pins = $("pins");
+  pins.hidden = !rest.length;
+  pins.style.setProperty("--columns", layout.columns);
+  pins.style.setProperty("--pin-height", `${layout.pinHeight}px`);
+
+  const overflow = $("overflow-pins");
+  const hasOverflow = rest.length > layout.visible;
+  overflow.hidden = !hasOverflow || !instance.quickOpen;
+  overflow.style.setProperty("--columns", layout.overflow);
+  togglePins.hidden = !hasOverflow;
+  togglePins.textContent = overflow.hidden ? "View All →" : "Show less";
+  togglePins.setAttribute("aria-expanded", String(!overflow.hidden));
+  $("quick-count").textContent = headingCount(rest.length + 1);
+  replaceCards($("featured"), [folderCard(first, "featured-card")]);
+  replaceCards(pins, rest.slice(0, layout.visible).map(folder => folderCard(folder, "pin-card")));
+  replaceCards(overflow, overflow.hidden ? [] : rest.slice(layout.visible).map(folder => folderCard(folder, "pin-card")));
 }
 
 function renderFolders() {
   $("folders").hidden = !instance.prefs.showFolders;
-  if (!instance.prefs.showFolders) {
-    $("folder-cards").replaceChildren();
-    return;
-  }
   const folders = instance.data.roots;
-  $("folders-count").textContent = folders.length ? number.format(folders.length) : "";
-  $("folder-cards").replaceChildren(...folders.map(folder => folderCard(folder, "folder-card")));
-  if (!folders.length) $("folder-cards").append(empty("No folders in this library."));
+  $("folders-count").textContent = headingCount(folders.length);
+  $("empty-folders").hidden = folders.length > 0;
+  replaceCards($("folder-cards"), instance.prefs.showFolders ? folders.map(folder => folderCard(folder, "folder-card")) : []);
 }
 
 function renderOverview() {
   $("overview").hidden = !instance.prefs.showOverview;
   if (!instance.prefs.showOverview) return;
   const { assets, folders, tags, storageMode } = instance.data.stats;
-  const stats = [["Assets", number.format(assets)], ["Folders", number.format(folders)], ["Tags", number.format(tags)]];
-  if (storageMode) stats.push(["Storage Mode", storageMode]);
-  $("statistics").replaceChildren(...stats.map(([label, value]) => {
+  const stats = [["Assets", assets, "image"], ["Folders", folders, "folder"], ["Tags", tags, "tag"]];
+  if (storageMode) stats.push(["Storage Mode", storageMode, "copy"]);
+  $("statistics").replaceChildren(...stats.map(([label, value, metricIcon]) => {
     const stat = node("div", "stat");
-    stat.append(node("dt", "", label), node("dd", "", value));
+    const amount = node("dd");
+    amount.append(icon(metricIcon), typeof value === "number" ? number.format(value) : value);
+    stat.append(node("dt", "", label), amount);
     return stat;
   }));
 }
 
 function renderDashboard() {
+  closeMenu();
   const { data, prefs } = instance;
   document.documentElement.dataset.recentSize = prefs.recentSize;
   document.documentElement.dataset.folderSize = prefs.folderSize;
+  $("dashboard").hidden = !data || Boolean(instance.browser);
+  $("settings-button").disabled = !data;
   if (data) {
     renderRecent();
     renderQuick();
     renderFolders();
     renderOverview();
   }
-  $("dashboard").hidden = !data || Boolean(instance.browser);
-  $("settings-button").disabled = !data;
-  if (data && !Object.entries(prefs).some(([key, value]) =>
-    ["showRecent", "showQuick", "showFolders", "showOverview"].includes(key) && value)) {
-    notice("All Dashboard sections are hidden.");
-  }
   renderBrowser();
 }
 
-async function openTarget(type, id) {
+async function openTarget(type, id, newWindow = false) {
   const revision = instance.revision;
   notice();
   try {
-    let preview = type === "item";
-    let opened = preview ? await host.item.open(id, { window: true }) : await host.folder.open(id);
+    let preview = type === "item" && (newWindow || !inline);
+    let opened = preview ? await host.item.open(id, { window: true }) : await host[type].open(id);
     if (revision !== instance.revision) return;
     if (preview && opened === false) {
       preview = false;
       opened = await host.item.open(id);
     }
     if (opened === false) throw new Error("Target unavailable.");
-    if (!preview && revision === instance.revision) await host.app?.show?.();
+    if (!inline && !preview) await host.app?.show?.();
   } catch {
-    if (revision !== instance.revision) return;
-    notice(type === "item" ? "This item is unavailable." : "This folder is unavailable.");
+    if (revision === instance.revision) notice(type === "item" ? "This item is unavailable." : "This folder is unavailable.");
   }
 }
 
-function openBrowser(browser) {
-  instance.browser = { ...browser, limit: pageSize };
-  $("dashboard").hidden = true;
-  renderBrowser();
-  $("browser-heading").focus();
-  window.scrollTo(0, 0);
+async function openLatest() {
+  if (typeof host.library.openAll === "function") {
+    try {
+      if (await host.library.openAll({ orderBy: "importedAt", sortIncrease: true }) !== false) return;
+    } catch {
+      notice("The library view is unavailable.");
+      return;
+    }
+  }
+  openBrowser({
+    title: "Recently Imported",
+    kind: "recent",
+    focus: viewAll,
+    items: instance.data.items,
+    emptyMessage: "No recently imported items."
+  });
 }
 
-function openSmartFolder(folder, focus) {
+async function openSmartFolder(folder, focus) {
+  if (typeof host.smartFolder?.open === "function") {
+    try {
+      if (await host.smartFolder.open(folder.id) !== false) return;
+    } catch {
+      notice("This smart folder is unavailable.");
+      return;
+    }
+  }
   openBrowser({
     folderId: folder.id,
     title: folder.name,
@@ -338,18 +421,94 @@ function openSmartFolder(folder, focus) {
   });
 }
 
+function openBrowser(browser) {
+  if (!instance.data) return;
+  instance.browser = { ...browser, limit: pageSize, scroll: window.scrollY };
+  $("dashboard").hidden = true;
+  renderBrowser();
+  $("browser-heading").focus();
+  window.scrollTo(0, 0);
+}
+
 function renderBrowser() {
   const browser = instance.browser;
   $("item-browser").hidden = !browser;
   if (!browser) {
-    $("browser-items").replaceChildren();
+    replaceCards($("browser-items"));
     return;
   }
   $("browser-heading").textContent = browser.title;
-  $("browser-count").textContent = number.format(browser.items.length);
-  $("browser-items").replaceChildren(...browser.items.slice(0, browser.limit).map(item => assetCard(item)));
-  if (!browser.items.length) $("browser-items").append(empty(browser.emptyMessage));
+  $("browser-count").textContent = headingCount(browser.items.length);
+  const selected = itemSelection();
+  const cards = browser.items.slice(0, browser.limit)
+    .map(item => assetCard(item, browser.items, selected));
+  if (!cards.length) cards.push(node("p", "empty", browser.emptyMessage));
+  replaceCards($("browser-items"), cards);
   $("more-items").hidden = browser.items.length <= browser.limit;
+}
+
+function closeMenu(restoreFocus = false) {
+  if (!menuTarget) return;
+  menu.hidden = true;
+  menuTarget.removeAttribute("aria-expanded");
+  if (restoreFocus) menuTarget.focus();
+  menuTarget = null;
+}
+
+function openMenu(event, target, actions, focus = true) {
+  event.preventDefault();
+  closeMenu();
+  menuTarget = target;
+  target.setAttribute("aria-expanded", "true");
+  const buttons = actions.map(({ label, disabled, run }) => {
+    const entry = button("", label, () => {
+      closeMenu(true);
+      void run();
+    });
+    entry.disabled = Boolean(disabled);
+    if (disabled) entry.title = "Select one asset first";
+    return entry;
+  });
+  menu.replaceChildren(...buttons);
+  const rect = target.getBoundingClientRect();
+  menu.hidden = false;
+  const x = event.clientX || rect.left;
+  const y = event.clientY || rect.bottom;
+  menu.style.left = `${Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4))}px`;
+  if (focus) menu.querySelector("button:not(:disabled)")?.focus();
+}
+
+function setFeatured(id) {
+  instance.prefs.featured = id;
+  changePreferences("library");
+}
+
+function setCover(folder, id) {
+  if (id) instance.prefs.covers[folder.id] = id;
+  else delete instance.prefs.covers[folder.id];
+  changePreferences("library");
+}
+
+async function openFolderMenu(event, card, folder) {
+  event.preventDefault();
+  const revision = instance.revision;
+  const actions = [];
+  if (instance.data.pins.includes(folder)) {
+    if (instance.prefs.featured !== folder.id) actions.push({ label: "Set as Home Hero", run: () => setFeatured(folder.id) });
+    if (instance.prefs.featured) actions.push({ label: "Reset Hero to Automatic", run: () => setFeatured("") });
+  }
+  if (folder.kind === "folder" && !folder.locked) {
+    await instance.selectionRequest;
+    const selected = instance.selected.length ? instance.selected : await readSelection();
+    if (revision !== instance.revision || !card.isConnected) return;
+    const item = selected.length === 1 ? instance.data.itemById.get(selected[0]) : null;
+    const cover = instance.prefs.covers[folder.id];
+    actions.push({ label: cover ? "Change Home Cover" : "Set as Home Cover",
+      disabled: !DashboardModel.canCover(item), run: () => setCover(folder, item.id) });
+    if (cover) actions.push({ label: "Reset to Automatic Cover", run: () => setCover(folder, "") });
+  }
+  if (actions.length) openMenu(event, card, actions);
 }
 
 function renderSettings() {
@@ -358,54 +517,12 @@ function renderSettings() {
     if (input.type === "checkbox") input.checked = value;
     else input.value = String(value);
   }
-  const featured = $("featured-choice");
-  featured.replaceChildren(new Option("Automatic", ""), ...instance.data.pins
-    .map(folder => new Option(folder.name, folder.id)));
-  featured.value = [...featured.options].some(option => option.value === instance.prefs.featured)
-    ? instance.prefs.featured : "";
-  featured.disabled = !instance.data.pins.length;
-
-  const coverFolder = $("cover-folder");
-  const selected = coverFolder.value;
-  const options = [...instance.data.folders.values()].filter(folder => !folder.locked)
-    .map(folder => new Option(folder.name, folder.id));
-  coverFolder.replaceChildren(...options);
-  if (options.some(option => option.value === selected)) coverFolder.value = selected;
-  coverFolder.disabled = !options.length;
-  updateCoverActions();
-}
-
-function updateCoverActions() {
-  const id = $("cover-folder").value;
-  $("choose-cover").disabled = !id || !instance.data?.items.length;
-  $("clear-cover").disabled = !id || !instance.prefs.covers[id];
-}
-
-function changePreferences() {
-  notice();
-  savePreferences();
-  renderDashboard();
-}
-
-function renderCoverPicker() {
-  const folder = instance.data.folders.get($("cover-folder").value);
-  const query = $("cover-search").value.trim().toLocaleLowerCase();
-  const images = instance.data.items.filter(item =>
-    DashboardModel.canCover(item) && String(item.name).toLocaleLowerCase().includes(query)
-    && (typeof host.item.getThumbnail === "function" || item.thumbnailURL));
-  if (!query && folder) {
-    const local = new Set(folder.items);
-    images.sort((a, b) => Number(local.has(b)) - Number(local.has(a)));
+  for (const key of ["recentLimit", "recentSize", "showFilenames"]) {
+    settings.querySelector(`[name="${key}"]`).disabled = !instance.prefs.showRecent;
   }
-  $("cover-items").replaceChildren(...images.slice(0, instance.coverLimit).map(item => assetCard(item, () => {
-    if (!folder || !instance.data.itemById.has(item.id)) return;
-    instance.prefs.covers[folder.id] = item.id;
-    coverPicker.close();
-    changePreferences();
-    updateCoverActions();
-  })));
-  if (!images.length) $("cover-items").append(empty("No matching images."));
-  $("more-covers").hidden = images.length <= instance.coverLimit;
+  for (const key of ["folderSize", "coverStyle"]) {
+    settings.querySelector(`[name="${key}"]`).disabled = !instance.prefs.showFolders;
+  }
 }
 
 function useLibrary(path) {
@@ -414,15 +531,13 @@ function useLibrary(path) {
   instance.data = null;
   instance.browser = null;
   instance.prefs = readPreferences(path);
+  instance.selected = [];
+  instance.anchor = null;
+  instance.selectionRequest = undefined;
   instance.quickOpen = false;
-  if (coverPicker.open) coverPicker.close();
   if (settings.open) settings.close();
-  $("library-name").textContent = "";
-  $("item-browser").hidden = true;
-  $("browser-items").replaceChildren();
-  $("cover-items").replaceChildren();
-  for (const id of ["recent-items", "featured", "pins", "folder-cards", "statistics"]) {
-    $(id).replaceChildren();
+  for (const id of ["recent-items", "featured", "pins", "overflow-pins", "folder-cards", "statistics"]) {
+    replaceCards($(id));
   }
   renderDashboard();
   window.scrollTo(0, 0);
@@ -461,6 +576,14 @@ async function getSmartMatches(folder, data, revision) {
   }
 }
 
+async function readSelection() {
+  try {
+    return (await host.item.getSelected?.())?.map(item => item.id) ?? [];
+  } catch {
+    return [];
+  }
+}
+
 async function refresh() {
   if (!host) return notice("Open this plugin from Eagle or Falcon.");
   const revision = ++instance.revision;
@@ -468,13 +591,13 @@ async function refresh() {
   const path = host.library.path || "";
   useLibrary(path);
   if (!path) {
-    notice("Open a library to use Dashboard.");
+    notice("Open a library to use Home.");
     return;
   }
   if (!instance.data) notice("Loading library…");
 
   try {
-    const [info, items] = await Promise.all([host.library.info(), getLibraryItems(revision)]);
+    const [info, items, selected] = await Promise.all([host.library.info(), getLibraryItems(revision), readSelection()]);
     if (revision !== instance.revision || host.library.path !== path) return;
     if (!info || (info.path && info.path !== path)) throw new Error("Library unavailable.");
     const data = DashboardModel.snapshot(info, items);
@@ -485,9 +608,8 @@ async function refresh() {
         .map(folder => getSmartMatches(folder, data, revision)));
     }
     if (revision !== instance.revision || host.library.path !== path) return;
-
     instance.data = data;
-    $("library-name").textContent = info.name || host.library.name || "";
+    instance.selected = selected.filter(id => data.itemById.has(id));
     if (instance.browser?.kind === "recent") {
       instance.browser.items = data.items;
     } else if (instance.browser) {
@@ -502,12 +624,11 @@ async function refresh() {
     notice();
     renderDashboard();
     if (settings.open) renderSettings();
-    if (coverPicker.open) renderCoverPicker();
   } catch {
     if (revision !== instance.revision) return;
     instance.data = null;
     instance.browser = null;
-    notice("Could not read this library. Reopen Dashboard to try again.");
+    notice("Could not read this library. Reopen Home to try again.");
     renderDashboard();
   }
 }
@@ -515,6 +636,14 @@ async function refresh() {
 function scheduleRefresh() {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(refresh, 35);
+}
+
+function theme(value) {
+  const name = value?.toLowerCase();
+  const chosen = name === "auto" ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "gray") : name;
+  if (["dark", "light", "lightgray", "gray", "blue", "purple"].includes(chosen)) {
+    document.documentElement.dataset.falconTheme = chosen;
+  }
 }
 
 $("settings-button").addEventListener("click", () => {
@@ -526,52 +655,46 @@ settings.addEventListener("change", event => {
   if (!Object.hasOwn(instance.prefs, field.name) || !field.name) return;
   instance.prefs[field.name] = field.type === "checkbox" ? field.checked
     : field.name === "recentLimit" ? Number(field.value) : field.value;
-  changePreferences();
+  changePreferences("display");
+  renderSettings();
 });
-$("cover-folder").addEventListener("change", updateCoverActions);
-$("choose-cover").addEventListener("click", () => {
-  $("cover-search").value = "";
-  instance.coverLimit = coverPageSize;
-  coverPicker.showModal();
-  renderCoverPicker();
-});
-$("clear-cover").addEventListener("click", () => {
-  delete instance.prefs.covers[$("cover-folder").value];
-  changePreferences();
-  updateCoverActions();
-});
-$("cover-search").addEventListener("input", () => {
-  instance.coverLimit = coverPageSize;
-  renderCoverPicker();
-});
-$("more-covers").addEventListener("click", () => {
-  instance.coverLimit += coverPageSize;
-  renderCoverPicker();
-});
-coverPicker.addEventListener("close", () => $("cover-items").replaceChildren());
-viewAll.addEventListener("click", () => openBrowser({
-  title: "Recently Imported",
-  kind: "recent",
-  focus: viewAll,
-  items: instance.data.items,
-  emptyMessage: "No recently imported items."
-}));
+viewAll.addEventListener("click", () => void openLatest());
 togglePins.addEventListener("click", () => {
   instance.quickOpen = !instance.quickOpen;
   renderQuick();
 });
 $("back").addEventListener("click", () => {
-  const { focus } = instance.browser;
+  const { focus, scroll } = instance.browser;
   instance.browser = null;
   $("dashboard").hidden = false;
   renderBrowser();
-  focus?.focus();
+  focus?.focus({ preventScroll: true });
+  window.scrollTo(0, scroll);
 });
 $("more-items").addEventListener("click", () => {
   instance.browser.limit += pageSize;
   renderBrowser();
 });
-new ResizeObserver(() => requestAnimationFrame(resizeQuick)).observe($("pins"));
+document.addEventListener("pointerdown", event => {
+  if (!menu.contains(event.target)) closeMenu();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && menuTarget) closeMenu(true);
+  if ((event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))
+    && event.target.matches?.(".collection, .asset")) {
+    event.preventDefault();
+    event.target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  }
+});
+window.addEventListener("resize", () => closeMenu());
+window.addEventListener("wheel", () => closeMenu(), { passive: true });
+new ResizeObserver(entries => {
+  const measured = Math.floor(entries[0].contentRect.width);
+  if (measured && measured !== width) {
+    width = measured;
+    requestAnimationFrame(() => { if (!instance.browser) renderQuick(); });
+  }
+}).observe($("dashboard"));
 host?.onPluginCreate?.(scheduleRefresh);
 host?.onPluginRun?.(scheduleRefresh);
 host?.onPluginShow?.(scheduleRefresh);
@@ -581,4 +704,6 @@ host?.onLibraryChanged?.(path => {
   useLibrary(path || "");
   scheduleRefresh();
 });
+theme(host?.app?.theme);
+host?.onThemeChanged?.(theme);
 scheduleRefresh();

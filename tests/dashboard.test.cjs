@@ -5,7 +5,7 @@ const { readFileSync } = require("node:fs");
 const test = require("node:test");
 const { runInThisContext } = require("node:vm");
 const model = readFileSync(require.resolve("../dashboard/model.js"), "utf8");
-const { coverItems, featuredPins, preferences, smartItems, snapshot } =
+const { coverItems, featuredPins, preferences, quickLayout, selectItem, smartItems, snapshot } =
   runInThisContext(model + "\nDashboardModel;");
 
 test("recent items use import time and exclude trash or protected descendants", () => {
@@ -83,4 +83,22 @@ test("folder mosaics use the explicit cover and direct items before visible desc
   assert.deepEqual(ids(coverItems(root, data.itemById, "single", "invalid")), ["explicit"]);
   assert.deepEqual(ids(coverItems(root, data.itemById, "classic", "child")), ["child"]);
   assert.deepEqual(ids(coverItems(root, data.itemById, "classic")), []);
+});
+
+test("quick access uses two rows beside the hero and only expands the overflow", () => {
+  assert.deepEqual(quickLayout(900, 3), {
+    width: 442, heroHeight: 150, pinHeight: 70, columns: 1, visible: 2, overflow: 3, wide: true
+  });
+  assert.equal(quickLayout(1100, 4).visible, 4);
+  assert.equal(quickLayout(740, 1).pinHeight, 150);
+  assert.equal(quickLayout(719, 20).visible, 20);
+  assert.equal(quickLayout(460, 3).columns, 1);
+  assert.equal(quickLayout(461, 3).columns, 2);
+});
+
+test("recent selection keeps the anchor for a range and can toggle individual items", () => {
+  const assets = ["a", "b", "c", "d"];
+  assert.deepEqual(selectItem(assets, [], null, "b", false, false), { ids: ["b"], anchor: "b" });
+  assert.deepEqual(selectItem(assets, ["b"], "b", "d", true, false), { ids: ["b", "c", "d"], anchor: "b" });
+  assert.deepEqual(selectItem(assets, ["b", "c", "d"], "b", "c", false, true), { ids: ["b", "d"], anchor: "c" });
 });

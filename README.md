@@ -14,6 +14,8 @@ The next image shows the plugin inside Falcon on macOS. The Preview library cont
 
 ## Installation
 
+Falcon needs a development build with **Plugins → Import Local Project…**. The public Falcon v0.1.4 release predates the plugin host.
+
 Extract the project first if you download it as a ZIP file. In Falcon, open **Plugins**, select **Import Local Project…**, and choose the `dashboard` folder that contains `manifest.json`.
 
 On a supported desktop, select **Home** above **All** in the sidebar or select **Dashboard** from **Plugins**. To open the plugin in its own window, use **Plugins** → **Open in New Window** → **Dashboard**. On native Wayland, Dashboard opens in its own window.

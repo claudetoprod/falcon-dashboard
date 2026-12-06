@@ -70,9 +70,21 @@ const DashboardModel = (() => {
     return folders;
   }
 
+  function compareIds(a, b) {
+    // Unicode code point order matches Rust's UTF-8 byte order.
+    let index = 0;
+    while (index < a.length && index < b.length) {
+      const left = a.codePointAt(index);
+      const right = b.codePointAt(index);
+      if (left !== right) return left - right;
+      index += left > 0xffff ? 2 : 1;
+    }
+    return a.length - b.length;
+  }
+
   function byImport(a, b) {
-    const date = item => Number(item.importedAt || item.modificationTime || item.modifiedAt) || 0;
-    return date(b) - date(a) || b.id.localeCompare(a.id);
+    const date = item => Number(item.importedAt ?? item.modificationTime ?? item.modifiedAt) || 0;
+    return date(b) - date(a) || compareIds(b.id, a.id);
   }
 
   function snapshot(info, assets) {

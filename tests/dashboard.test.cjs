@@ -33,6 +33,18 @@ test("recent items use import time and exclude trash or protected descendants", 
   assert.deepEqual(smart.map(item => item.id), ["recent", "revised"]);
 });
 
+test("recent ties follow Rust ID order and a zero import time takes precedence", () => {
+  const tiedIds = ["A10", "A2", "a1", "\uE000", "\u{10000}"];
+  const data = snapshot({}, [
+    { id: "legacy", modificationTime: 20 },
+    { id: "zero", importedAt: 0, modificationTime: 100, modifiedAt: 100 },
+    ...tiedIds.map(id => ({ id, importedAt: 10 }))
+  ]);
+
+  assert.deepEqual(data.items.map(item => item.id),
+    ["legacy", "\u{10000}", "\uE000", "a1", "A2", "A10", "zero"]);
+});
+
 test("quick access retains valid pins and falls back when a featured folder disappears", () => {
   const data = snapshot({
     folders: [{ id: "one" }, { id: "protected", isLocked: true }],

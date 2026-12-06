@@ -2,6 +2,16 @@
 
 Dashboard is an optional plugin that adds Home to Falcon. Home shows recent imports, Quick Access, and library folders. Folder cards use up to four images as covers.
 
+## Home Dashboard Comparison
+
+The left image shows the original [PR 24](https://github.com/Eyestetix/falcon/tree/8635af301bbe64cc469bbef076a44b986224c1ef) build by Eyestetix. The right image shows the plugin in a WebKit test with the same recent items. Compare the item order, thumbnail crops, and file names in the first two rows.
+
+![Two rows of recent items in the original Falcon build, left, and the Dashboard plugin in WebKit, right.](docs/screenshots/pr24-home-comparison.png)
+
+The next image shows the plugin inside Falcon on macOS. The Preview library contains 47 items and four Quick Access folders. The wider window fits more thumbnails per row. The sidebar and inspector belong to Falcon.
+
+![The Mac app with Home selected, recent imports, four Quick Access cards, two library folders, and the inspector.](docs/screenshots/falcon-home-macos.png)
+
 ## Installation
 
 Extract the project first if you download it as a ZIP file. In Falcon, open **Plugins**, select **Import Local Project…**, and choose the `dashboard` folder that contains `manifest.json`.

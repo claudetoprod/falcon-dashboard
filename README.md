@@ -1,12 +1,22 @@
 # Falcon Dashboard
 
-Dashboard is an optional window plugin for Falcon. It shows recent imports, pinned folders, and folder covers. Select a folder card to open that folder in Falcon.
+Dashboard is an optional plugin that adds Home to Falcon. Home shows recent imports, Quick Access, and library folders. Folder cards use up to four images as covers.
 
 ## Installation
 
-Keep this project in a folder on your computer. If you downloaded a ZIP file, extract it first. In Falcon, open **Plugins**, select **Import Local Project…**, and choose the `dashboard` folder that contains `manifest.json`. Select **Dashboard** from the Plugins menu. Falcon remembers the source folder after restart.
+Extract the project first if you download it as a ZIP file. In Falcon, open **Plugins**, select **Import Local Project…**, and choose the `dashboard` folder that contains `manifest.json`.
 
-To update Dashboard, close its window, replace the files in the same folder, and open Dashboard again. To move it, use **Remove Local Project** in Falcon and import the folder at its new location.
+On a supported desktop, select **Home** above **All** in the sidebar or select **Dashboard** from **Plugins**. To open the plugin in its own window, use **Plugins** → **Open in New Window** → **Dashboard**. On native Wayland, Dashboard opens in its own window.
+
+To use Dashboard in Eagle, open **Plugin** → **Developer options...** → **Import Local Project** and choose the same `dashboard` folder. Select **Dashboard** in the Plugin panel to open its window. Eagle 4.0 Build 22 or later supplies smart-folder results. [Eagle Plugin API](https://developer.eagle.cool/plugin-api/api/smart-folder)
+
+Falcon remembers the source folder. To update the plugin, replace the files in that folder and restart Falcon. To move the project, remove it with **Remove Local Project**, then import the folder at its new location.
+
+## Home Settings
+
+Select the gear on Home to set the thumbnail size, recent item count, and folder card size. The settings also control section visibility, item counts, file names, and the folder cover style.
+
+Select an asset, then right-click a folder card to use that asset as its Home cover. Right-click a Quick Access card to set it as the Home Hero. The menu can also restore automatic covers and the automatic Hero. Dashboard saves those choices for each library.
 
 ## Development
 
@@ -14,6 +24,6 @@ Edit the HTML, CSS, and JavaScript in `dashboard/`. Run `node --test tests/dashb
 
 ## Credit and License
 
-Dashboard adapts Eyestetix's design for recent imports, pinned folders, and mosaic covers. It began in Falcon commit `8b770817`. [Original Dashboard proposal](https://github.com/Eyestetix/falcon/tree/8635af301bbe64cc469bbef076a44b986224c1ef)
+Dashboard ports Eyestetix's Home design and behavior from Falcon PR 24. The reference branch ends at commit `8635af30`. [Original Home Dashboard proposal](https://github.com/Eyestetix/falcon/tree/8635af301bbe64cc469bbef076a44b986224c1ef)
 
 You may use the project under either license. [MIT license](LICENSE-MIT) · [Apache License 2.0](LICENSE-APACHE)
